@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>FPS Training Grounds</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <style>
+    body { margin: 0; overflow: hidden; background: #000; font-family: system-ui, sans-serif; }
+    canvas { display: block; }
+
+    /* crosshair */
+    #crosshair {
+      position: fixed; top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      width: 20px; height: 20px;
+      pointer-events: none; z-index: 10;
+    }
+    #crosshair:before, #crosshair:after {
+      content: ""; position: absolute; background: white;
+    }
+    #crosshair:before { left: 9px; top: 0; width: 2px; height: 20px; }
+    #crosshair:after  { left: 0; top: 9px; width: 20px; height: 2px; }
+
+    /* mobile buttons */
+    .btn {
+      position: fixed; background: rgba(255,255,255,.2);
+      border: 2px solid #fff; color: #fff;
+      border-radius: 10px; text-align: center;
+      width: 52px; height: 52px; line-height: 52px;
+      user-select: none; z-index: 20;
+      -webkit-tap-highlight-color: transparent;
+    }
+    #up    { left: 70px;  bottom: 150px; }
+    #down  { left: 70px;  bottom: 30px;  }
+    #left  { left: 15px;  bottom: 90px;  }
+    #right { left: 125px; bottom: 90px;  }
+    #shoot { right: 24px; bottom: 70px; width: 70px; height: 70px; line-height: 70px; font-size: 24px; }
+
+    /* small helper overlay for desktop to start pointer lock */
+    #clickToPlay {
+      position: fixed; inset: 0; display: grid; place-items: center;
+      background: rgba(0,0,0,.6); color: #fff; z-index: 15;
+      font-size: 18px;
+    }
+    #clickToPlay.hidden { display: none; }
+    #clickToPlay button {
+      background: #0aa84f; border: none; color: #fff;
+      padding: 12px 18px; border-radius: 10px; font-size: 16px; cursor: pointer;
+    }
+
+    @media (min-width: 900px) {
+      /* hide mobile buttons on larger screens */
+      .btn { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div id="crosshair"></div>
+
+  <!-- Mobile controls -->
+  <div id="up" class="btn">▲</div>
+  <div id="down" class="btn">▼</div>
+  <div id="left" class="btn">◀</div>
+  <div id="right" class="btn">▶</div>
+  <div id="shoot" class="btn">🔥</div>
+
+  <!-- Desktop helper overlay -->
+  <div id="clickToPlay" class="hidden">
+    <div>
+      <p style="text-align:center;margin-bottom:10px;">Click to lock mouse and play</p>
+      <div style="display:flex;gap:10px;justify-content:center;">
+        <button id="startBtn">Start</button>
+      </div>
+      <p style="opacity:.8;margin-top:10px;text-align:center;">WASD move • Left-click shoot • Right-click aim</p>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/three@0.152.2/build/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.152.2/examples/js/controls/PointerLockControls.js"></script>
+  <script>
+    /* ---------- basic scene ---------- */
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x333333);
+
+    const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.1, 1000);
+    camera.position.set(0, 5, 12);      // start above ground
+    camera.lookAt(0, 0, 0);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(innerWidth, innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    /* ---------- lights ---------- */
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 1.0));
+    const dir = new THREE.DirectionalLight(0xffffff, 1.0);
+    dir.position.set(10, 20, 10);
+    scene.add(dir);
+
+    /* ---------- ground ---------- */
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(200, 200),
+      new THREE.MeshPhongMaterial({ color: 0x228822 })
+    );
+    ground.rotation.x = -Math.PI/2;
+    scene.add(ground);
+
+    /* ---------- dummies ---------- */
+    const dummies = [];
+    const dummyGeo = new THREE.BoxGeometry(1, 2, 1);
+    function spawnDummy() {
+      const m = new THREE.MeshPhongMaterial({ color: 0xff3333 });
+      const d = new THREE.Mesh(dummyGeo, m);
+      d.position.set((Math.random()-0.5)*120, 1, (Math.random()-0.5)*120);
+      scene.add(d);
+      dummies.push(d);
+    }
+    for (let i = 0; i < 30; i++) spawnDummy();
+
+    /* ---------- controls ---------- */
+    const controls = new THREE.PointerLockControls(camera, document.body);
+    const overlay = document.getElementById('clickToPlay');
+    const startBtn = document.getElementById('startBtn');
+
+    function isDesktop() {
+      return matchMedia('(min-width: 900px)').matches;
+    }
+
+    if (isDesktop()) {
+      overlay.classList.remove('hidden');
+      startBtn.addEventListener('click', () => controls.lock());
+      controls.addEventListener('lock', () => overlay.classList.add('hidden'));
+      controls.addEventListener('unlock', () => overlay.classList.remove('hidden'));
+    }
+
+    const keys = {};
+    addEventListener('keydown', e => { keys[e.code] = true; });
+    addEventListener('keyup',   e => { keys[e.code] = false; });
+
+    /* ---------- mobile movement buttons ---------- */
+    const mobile = { up:false, down:false, left:false, right:false };
+    function bindHold(id, prop) {
+      const el = document.getElementById(id);
+      el.addEventListener('touchstart', e => { e.preventDefault(); mobile[prop] = true; });
+      el.addEventListener('touchend',   e => { e.preventDefault(); mobile[prop] = false; });
+      el.addEventListener('touchcancel',e => { e.preventDefault(); mobile[prop] = false; });
+    }
+    bindHold('up','up'); bindHold('down','down'); bindHold('left','left'); bindHold('right','right');
+
+    /* ---------- shooting ---------- */
+    const bullets = [];
+    function shoot() {
+      const bullet = new THREE.Mesh(
+        new THREE.SphereGeometry(0.12, 10, 10),
+        new THREE.MeshBasicMaterial({ color: 0xffff00 })
+      );
+      bullet.position.copy(camera.position);
+      bullet.quaternion.copy(camera.quaternion);
+      bullet.velocity = new THREE.Vector3(0,0,-1).applyQuaternion(camera.quaternion).multiplyScalar(1);
+      scene.add(bullet);
+      bullets.push(bullet);
+    }
+    addEventListener('mousedown', e => { if (e.button === 0) shoot(); });
+    document.getElementById('shoot').addEventListener('touchstart', e => { e.preventDefault(); shoot(); });
+
+    /* ---------- aim (right click hold) ---------- */
+    addEventListener('contextmenu', e => e.preventDefault());
+    addEventListener('mousedown', e => { if (e.button === 2) { camera.fov = 40; camera.updateProjectionMatrix(); }});
+    addEventListener('mouseup',   e => { if (e.button === 2) { camera.fov = 75; camera.updateProjectionMatrix(); }});
+
+    /* ---------- mobile look (touch drag to rotate) ---------- */
+    let touchLookActive = false, lastX = 0, lastY = 0, yaw = 0, pitch = 0;
+    function clamp(v,min,max){ return Math.max(min, Math.min(max,v)); }
+    addEventListener('touchstart', e => {
+      if (isDesktop()) return;             // desktop uses pointer lock
+      if (e.touches.length !== 1) return;
+      touchLookActive = true;
+      lastX = e.touches[0].clientX;
+      lastY = e.touches[0].clientY;
+    }, {passive:false});
+
+    addEventListener('touchmove', e => {
+      if (!touchLookActive || isDesktop()) return;
+      const x = e.touches[0].clientX, y = e.touches[0].clientY;
+      const dx = x - lastX, dy = y - lastY;
+      lastX = x; lastY = y;
+
+      const sensitivity = 0.0035;
+      yaw   -= dx * sensitivity;
+      pitch -= dy * sensitivity;
+      pitch = clamp(pitch, -Math.PI/2 + 0.01, Math.PI/2 - 0.01);
+
+      camera.rotation.set(pitch, yaw, 0, 'ZYX');
+      e.preventDefault();
+    }, {passive:false});
+
+    addEventListener('touchend', () => { touchLookActive = false; });
+
+    /* ---------- movement / update loop ---------- */
+    const clock = new THREE.Clock();
+
+    function animate() {
+      const dt = clock.getDelta();
+
+      // move (desktop or mobile flags)
+      const speed = 8;
+      const forward = new THREE.Vector3();
+      camera.getWorldDirection(forward); forward.y = 0; forward.normalize();
+      const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0,1,0)).negate();
+
+      let move = new THREE.Vector3();
+      if (keys['KeyW'] || mobile.up)    move.add(forward);
+      if (keys['KeyS'] || mobile.down)  move.add(forward.clone().negate());
+      if (keys['KeyA'] || mobile.left)  move.add(right.clone().negate());
+      if (keys['KeyD'] || mobile.right) move.add(right);
+      if (move.lengthSq() > 0) {
+        move.normalize().multiplyScalar(speed * dt);
+        camera.position.add(move);
+      }
+
+      // keep camera above ground
+      camera.position.y = Math.max(2, camera.position.y);
+
+      // bullets update + collisions
+      for (let i = bullets.length - 1; i >= 0; i--) {
+        const b = bullets[i];
+        b.position.add(b.velocity.clone().multiplyScalar(24 * dt));
+        if (b.position.length() > 400) { scene.remove(b); bullets.splice(i,1); continue; }
+
+        for (let j = dummies.length - 1; j >= 0; j--) {
+          const d = dummies[j];
+          if (b.position.distanceTo(d.position) < 1) {
+            scene.remove(d); dummies.splice(j,1);
+            scene.remove(b); bullets.splice(i,1);
+            // optional: respawn to keep targets plentiful
+            setTimeout(spawnDummy, 300);
+            break;
+          }
+        }
+      }
+
+      renderer.render(scene, camera);
+      requestAnimationFrame(animate);
+    }
+    animate();
+
+    /* ---------- resize ---------- */
+    addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+  </script>
+</body>
+</html>
